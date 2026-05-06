@@ -1,70 +1,83 @@
 // Netlify serverless function — proxies requests to Sensibo API
-// Runs on Netlify's servers so browser CORS restrictions don't apply
+// Uses https module (always available) instead of fetch
+
+const https = require("https");
+const url = require("url");
 
 const SENSIBO_BASE = "https://home.sensibo.com/api/v2";
 
+function httpsRequest(fullUrl, method, body) {
+  return new Promise((resolve, reject) => {
+    const parsed = url.parse(fullUrl);
+    const bodyStr = body ? JSON.stringify(body) : null;
+
+    const options = {
+      hostname: parsed.hostname,
+      path: parsed.path,
+      method: method,
+      headers: { "Content-Type": "application/json" },
+    };
+    if (bodyStr) options.headers["Content-Length"] = Buffer.byteLength(bodyStr);
+
+    const req = https.request(options, (res) => {
+      let data = "";
+      res.on("data", chunk => data += chunk);
+      res.on("end", () => {
+        try {
+          resolve({ status: res.statusCode, body: JSON.parse(data) });
+        } catch {
+          resolve({ status: res.statusCode, body: { raw: data } });
+        }
+      });
+    });
+
+    req.on("error", reject);
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
+
 exports.handler = async (event) => {
-  const headers = {
+  const corsHeaders = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
     "Content-Type": "application/json",
   };
 
-  // Handle CORS preflight
   if (event.httpMethod === "OPTIONS") {
-    return { statusCode: 200, headers, body: "" };
+    return { statusCode: 200, headers: corsHeaders, body: "" };
   }
 
   let parsed;
   try {
     parsed = JSON.parse(event.body || "{}");
   } catch {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: "Invalid request body" }) };
+    return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ error: "Invalid request body" }) };
   }
 
   const { path, apiKey, body: reqBody, method = "GET" } = parsed;
 
   if (!apiKey || !path) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: "Missing apiKey or path" }) };
+    return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ error: "Missing apiKey or path" }) };
   }
 
   const separator = path.includes("?") ? "&" : "?";
-  const url = `${SENSIBO_BASE}${path}${separator}apiKey=${encodeURIComponent(apiKey)}`;
+  const fullUrl = `${SENSIBO_BASE}${path}${separator}apiKey=${encodeURIComponent(apiKey)}`;
 
   try {
-    const fetchOptions = {
-      method,
-      headers: { "Content-Type": "application/json" },
-    };
-
-    // Only attach body for methods that support it
-    if (["POST", "PATCH", "PUT"].includes(method) && reqBody != null) {
-      fetchOptions.body = JSON.stringify(reqBody);
-    }
-
-    const response = await fetch(url, fetchOptions);
-
-    // Try to parse as JSON, fall back to text
-    let data;
-    const contentType = response.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
-      data = await response.json();
-    } else {
-      const text = await response.text();
-      data = { raw: text };
-    }
-
+    const sendBody = ["POST", "PATCH", "PUT"].includes(method) ? reqBody : null;
+    const result = await httpsRequest(fullUrl, method, sendBody);
     return {
-      statusCode: response.status,
-      headers,
-      body: JSON.stringify(data),
+      statusCode: result.status,
+      headers: corsHeaders,
+      body: JSON.stringify(result.body),
     };
   } catch (err) {
     return {
       statusCode: 500,
-      headers,
-      body: JSON.stringify({ error: `Proxy fetch failed: ${err.message}` }),
+      headers: corsHeaders,
+      body: JSON.stringify({ error: `Proxy failed: ${err.message}` }),
     };
   }
 };

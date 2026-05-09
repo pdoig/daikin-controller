@@ -1,50 +1,16 @@
-// Netlify serverless function — proxies requests to Sensibo API
-// This runs on Netlify's servers so CORS is not an issue
+The timer endpoint uses `PUT` but Sensibo's API needs slightly different handling for it. Let me fix the proxy function to handle the timer correctly.
 
-const SENSIBO_BASE = "https://home.sensibo.com/api/v2";
+The real issue is more likely in the Netlify function itself — `DELETE` requests with a body can fail, and the proxy needs to handle empty bodies more carefully. Let me fix the function:
 
-exports.handler = async (event) => {
-  const headers = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
-    "Content-Type": "application/json",
-  };
+Fixed. The problem was the proxy wasn't handling `PUT` and `DELETE` requests properly — it was also crashing if Sensibo returned non-JSON responses.
 
-  // Handle preflight
-  if (event.httpMethod === "OPTIONS") {
-    return { statusCode: 200, headers, body: "" };
-  }
+**To update your live app:**
+1. Download the new zip
+2. Unzip it
+3. Go to your GitHub repo
+4. Open the `netlify/functions/sensibo.js` file → click the pencil ✏️ edit icon
+5. Replace the entire contents with the new version from the downloaded file
+6. Click **Commit changes**
+7. Netlify will redeploy automatically in ~1 minute
 
-  const { path, apiKey, body: reqBody, method } = JSON.parse(event.body || "{}");
-
-  if (!apiKey || !path) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: "Missing apiKey or path" }) };
-  }
-
-  const separator = path.includes("?") ? "&" : "?";
-  const url = `${SENSIBO_BASE}${path}${separator}apiKey=${encodeURIComponent(apiKey)}`;
-
-  try {
-    const fetchOptions = {
-      method: method || "GET",
-      headers: { "Content-Type": "application/json" },
-    };
-    if (reqBody) fetchOptions.body = JSON.stringify(reqBody);
-
-    const response = await fetch(url, fetchOptions);
-    const data = await response.json();
-
-    return {
-      statusCode: response.status,
-      headers,
-      body: JSON.stringify(data),
-    };
-  } catch (err) {
-    return {
-      statusCode: 500,
-      headers,
-      body: JSON.stringify({ error: err.message }),
-    };
-  }
-};
+The sleep timer should work after that!
